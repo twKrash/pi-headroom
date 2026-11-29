@@ -22,6 +22,7 @@ const HASH = "abcdef12";
 
 let healthy: boolean;
 let compressStatus: number;
+let compressTokensAfter: number;
 let compressCalls: number;
 let retrieveStatus: number;
 const server = createServer((request, response: ServerResponse) => {
@@ -37,7 +38,7 @@ const server = createServer((request, response: ServerResponse) => {
       return send(compressStatus, {
         messages: [{ role: "tool", content: "short" }],
         tokens_before: 1000,
-        tokens_after: 10,
+        tokens_after: compressTokensAfter,
         ccr_hashes: [HASH],
       });
     }
@@ -60,6 +61,7 @@ after(() => server.close());
 beforeEach(() => {
   healthy = true;
   compressStatus = 200;
+  compressTokensAfter = 10;
   compressCalls = 0;
   retrieveStatus = 200;
 });
@@ -199,7 +201,10 @@ describe("session start", () => {
       answer,
     ]);
 
-    assert.equal(resumed.statuses.at(-1), "headroom -990 tok (99%) · 1 result");
+    assert.equal(
+      resumed.statuses.at(-1),
+      "headroom -990 tok (99%) · 1/1 compressed",
+    );
     assert.deepEqual(result, {
       messages: [
         user,
@@ -251,7 +256,10 @@ describe("context_with_system", () => {
     assert.deepEqual(second, { messages: [...compressed, answer] });
     assert.equal(compressCalls, 1);
     assert.equal(pi.stored().length, 1);
-    assert.equal(pi.statuses.at(-1), "headroom -990 tok (99%) · 1 result");
+    assert.equal(
+      pi.statuses.at(-1),
+      "headroom -990 tok (99%) · 1/1 compressed",
+    );
   });
 
   it("never compresses a result that was already sent", async () => {
@@ -269,6 +277,15 @@ describe("context_with_system", () => {
     assert.deepEqual(pi.stored(), [
       { toolCallId: "call_1", kind: "passthrough" },
     ]);
+    assert.equal(pi.statuses.at(-1), "headroom ready · 0/1 compressed");
+  });
+
+  it("leaves the footer alone when a request has nothing to decide", async () => {
+    const pi = loadExtension();
+
+    await pi.context([user, answer]);
+
+    assert.deepEqual(pi.statuses, []);
   });
 
   it("sends the original and records passthrough when the proxy fails", async () => {
@@ -283,6 +300,19 @@ describe("context_with_system", () => {
     assert.equal(again, undefined);
     assert.equal(compressCalls, 1);
     assert.match(pi.statuses.at(-1) ?? "", /headroom offline: .*HTTP 500/);
+  });
+
+  it("clears the offline status when the proxy answers again with no saving", async () => {
+    compressStatus = 500;
+    const pi = loadExtension();
+    await pi.context([assistantCalling("call_1"), toolResult("call_1")]);
+    assert.match(pi.statuses.at(-1) ?? "", /headroom offline/);
+
+    compressStatus = 200;
+    compressTokensAfter = 1000; // saves nothing
+    await pi.context([assistantCalling("call_2"), toolResult("call_2")]);
+
+    assert.equal(pi.statuses.at(-1), "headroom ready · 0/2 compressed");
   });
 
   it("records nothing without a selected model", async () => {

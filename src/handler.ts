@@ -12,6 +12,9 @@ const MIN_SAVED_SHARE = 0.1;
 // context-mode's tools return output that is already summarised; Headroom finds
 // almost nothing left to cut. Without context-mode, no result carries these names.
 const ALREADY_COMPACT = new Set(["ctx_execute", "ctx_search", "ctx_batch"]);
+// Headroom never compresses file reads (raw bytes the model patches against), so a
+// round trip for one only returns the original.
+const FILE_READ_TOOL = "read";
 
 export interface ToolOutput {
   readonly toolName: string;
@@ -104,6 +107,7 @@ export function compressibleText(output: ToolOutput): string | undefined {
   // Retrieved originals must reach the model in full, or retrieval loops forever.
   if (output.toolName === RETRIEVE_TOOL_NAME) return undefined;
   if (ALREADY_COMPACT.has(output.toolName)) return undefined;
+  if (output.toolName === FILE_READ_TOOL) return undefined;
   const [first, ...rest] = output.content;
   if (first?.type !== "text" || rest.length > 0) return undefined;
   return first.text.length >= MIN_CHARS ? first.text : undefined;

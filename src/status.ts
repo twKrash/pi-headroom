@@ -4,21 +4,27 @@ import type { Decision } from "./decisions.ts";
 
 export interface Totals {
   readonly results: number;
+  /** Results sent unchanged: Headroom saved too little, failed, or never saw them. */
+  readonly passthrough: number;
   readonly tokensBefore: number;
   readonly tokensSaved: number;
 }
 
 export function totalsOf(decisions: Iterable<Decision>): Totals {
   let results = 0;
+  let passthrough = 0;
   let tokensBefore = 0;
   let tokensSaved = 0;
   for (const decision of decisions) {
-    if (decision.kind !== "compressed") continue;
+    if (decision.kind !== "compressed") {
+      passthrough += 1;
+      continue;
+    }
     results += 1;
     tokensBefore += decision.tokensBefore;
     tokensSaved += decision.tokensSaved;
   }
-  return { results, tokensBefore, tokensSaved };
+  return { results, passthrough, tokensBefore, tokensSaved };
 }
 
 /** `proxyError` is set while the proxy is unusable; the status then shows why. */
@@ -27,10 +33,13 @@ export function formatStatus(
   proxyError: string | undefined,
 ): string {
   if (proxyError !== undefined) return `headroom offline: ${proxyError}`;
-  if (totals.results === 0) return "headroom ready";
+  const seen = totals.results + totals.passthrough;
+  const compressed = `${totals.results}/${seen} compressed`;
+  if (totals.results === 0) {
+    return seen === 0 ? "headroom ready" : `headroom ready · ${compressed}`;
+  }
   const percent = Math.round((totals.tokensSaved / totals.tokensBefore) * 100);
-  const noun = totals.results === 1 ? "result" : "results";
-  return `headroom -${formatTokens(totals.tokensSaved)} tok (${percent}%) · ${totals.results} ${noun}`;
+  return `headroom -${formatTokens(totals.tokensSaved)} tok (${percent}%) · ${compressed}`;
 }
 
 function formatTokens(tokens: number): string {

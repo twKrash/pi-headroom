@@ -18,7 +18,11 @@ export interface Compressed {
   readonly hashes: readonly string[];
 }
 
-const TIMEOUT_MS = 5000;
+// The first /v1/compress after the proxy starts loads its models and can take many seconds.
+const DEFAULT_TIMEOUT_MS = 30_000;
+const HEALTH_TIMEOUT_MS = 5000;
+// The most AbortSignal.timeout accepts; a larger delay fires at once or throws.
+const MAX_TIMEOUT_MS = 2_147_483_647;
 // CCR hashes are lowercase hex; the check keeps a model-supplied value out of the URL path.
 const HASH_PATTERN = /^[0-9a-f]{8,64}$/;
 
@@ -49,14 +53,19 @@ export async function compressToolOutput(
       { role: "tool", tool_call_id: request.toolCallId, content: request.text },
     ],
   };
-  const response = await fetch(`${baseUrl}/v1/compress`, {
-    method: "POST",
-    // x-client attributes these requests to "Pi" on the Headroom dashboard.
-    headers: { "content-type": "application/json", "x-client": "pi" },
-    body: JSON.stringify(body),
-    signal: withTimeout(signal),
-  });
-  return parseCompressResponse(await readJson(response));
+  const json = await proxyRequest(
+    `${baseUrl}/v1/compress`,
+    {
+      method: "POST",
+      // x-client attributes these requests to "Pi" on the Headroom dashboard.
+      headers: { "content-type": "application/json", "x-client": "pi" },
+      body: JSON.stringify(body),
+    },
+    requestTimeoutMs(),
+    signal,
+    readJson,
+  );
+  return parseCompressResponse(json);
 }
 
 export async function retrieveOriginal(
@@ -66,15 +75,20 @@ export async function retrieveOriginal(
 ): Promise<string> {
   if (!HASH_PATTERN.test(hash))
     throw new Error(`invalid Headroom hash: ${JSON.stringify(hash)}`);
-  const response = await fetch(`${baseUrl}/v1/retrieve/${hash}`, {
-    signal: withTimeout(signal),
-  });
-  if (response.status === 404) {
-    throw new Error(
-      `Headroom has no original for hash ${hash}: it expired or the proxy restarted. Rerun the tool.`,
-    );
-  }
-  const json = await readJson(response);
+  const json = await proxyRequest(
+    `${baseUrl}/v1/retrieve/${hash}`,
+    {},
+    requestTimeoutMs(),
+    signal,
+    async (response) => {
+      if (response.status === 404) {
+        throw new Error(
+          `Headroom has no original for hash ${hash}: it expired or the proxy restarted. Rerun the tool.`,
+        );
+      }
+      return readJson(response);
+    },
+  );
   if (!isRecord(json) || typeof json.original_content !== "string") {
     throw new Error("Headroom /v1/retrieve returned no original_content");
   }
@@ -118,10 +132,13 @@ export async function isProxyHealthy(
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
   try {
-    const response = await fetch(`${baseUrl}/health`, {
-      signal: withTimeout(signal),
-    });
-    return response.ok;
+    return await proxyRequest(
+      `${baseUrl}/health`,
+      {},
+      HEALTH_TIMEOUT_MS,
+      signal,
+      async (response) => response.ok,
+    );
   } catch {
     // Unreachable proxy and network errors both mean "not healthy"; callers only show state.
     return false;
@@ -134,7 +151,36 @@ async function readJson(response: Response): Promise<unknown> {
   return response.json();
 }
 
-function withTimeout(signal: AbortSignal | undefined): AbortSignal {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
-  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+// HEADROOM_TIMEOUT_MS overrides the default: a positive integer, capped at MAX_TIMEOUT_MS; anything else is ignored.
+function requestTimeoutMs(): number {
+  const configured = Number(process.env.HEADROOM_TIMEOUT_MS);
+  return Number.isInteger(configured) && configured > 0
+    ? Math.min(configured, MAX_TIMEOUT_MS)
+    : DEFAULT_TIMEOUT_MS;
+}
+
+// The timeout covers the headers and the body, so `read` runs inside it.
+// A timeout says so; the raw "operation was aborted due to timeout" names neither the proxy nor the limit.
+async function proxyRequest<T>(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    return await read(response);
+  } catch (error) {
+    if (timeout.aborted && !signal?.aborted) {
+      throw new Error(`proxy timed out after ${timeoutMs / 1000}s`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
 }
