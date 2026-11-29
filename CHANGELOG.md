@@ -4,6 +4,8 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [0.2.2]
+
 ### Changed
 
 - The compress and retrieve timeout rises from 5 s to 30 s and can be set with `HEADROOM_TIMEOUT_MS`; the first request after the proxy starts is slow. The health check keeps 5 s.
