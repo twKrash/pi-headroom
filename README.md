@@ -31,7 +31,7 @@ Coding agents spend most of their input tokens re-reading tool output: logs, JSO
 Before each model call, Pi Headroom sends every new large tool result through your local Headroom proxy, once, and records the result in the session. Every later call replays that recorded text byte for byte, while the session keeps the original. Anything Headroom dropped stays one tool call away: the model calls `headroom_retrieve` with the hash from the `Retrieve more: hash=…` marker and gets the original back, from the proxy or, once the proxy has let it go, from the session.
 
 ```text
-caveman level: LITE | headroom -47.5k tok (89%) · 2 results | jev: auto
+caveman level: LITE | headroom -47.5k tok (89%) · 2/9 compressed | jev: auto
 ```
 
 ## Why another Headroom extension?
@@ -110,10 +110,11 @@ Children share the same proxy, so `headroom_retrieve` works inside them too.
 
 | Footer status | Meaning |
 |---|---|
-| `headroom ready` | The proxy answered; nothing compressed yet this session. |
+| `headroom ready` | The proxy answered; no tool result has gone through it yet this session. |
+| `headroom ready · 0/179 compressed` | 179 large results were sent, none compressed. Headroom compresses JSON, logs and search output, not prose or source code, so a session that mostly runs `cat` or reads docs stays here. File reads (Pi's `read` tool) are never sent to the proxy and are not counted. |
 | `headroom compressing…` | A tool result is on its way through the proxy. |
-| `headroom -47.5k tok (89%) · 2 results` | Tokens saved this session, the share of the compressed results, and their count. |
-| `headroom offline: <reason>` | Headroom is not installed, its proxy is not running, or the proxy returned an error. |
+| `headroom -47.5k tok (89%) · 2/9 compressed` | Tokens saved this session, the share of the compressed results, and how many of the 9 results were compressed. |
+| `headroom offline: <reason>` | Headroom is not installed, its proxy is not running, or the proxy returned an error or timed out. The status clears the next time a compress request gets an answer. |
 
 Every request carries `x-client: pi`, so the Headroom dashboard at <http://127.0.0.1:8787/dashboard> lists Pi's savings under its own **Pi** agent, next to Claude Code or any other client using the same proxy.
 
@@ -122,6 +123,7 @@ Every request carries `x-client: pi`, so the Headroom dashboard at <http://127.0
 | Variable | Default | Purpose |
 |---|---|---|
 | `HEADROOM_URL` | `http://127.0.0.1:8787` | Headroom proxy base URL. |
+| `HEADROOM_TIMEOUT_MS` | `30000` | How long a compress or retrieve request may take. The first request after the proxy starts loads its models and is the slowest. |
 
 ## Limits
 

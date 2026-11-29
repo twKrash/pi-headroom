@@ -63,6 +63,18 @@ function compressReply(content: string, before: number, after: number): Reply {
     });
 }
 
+async function withTimeoutEnv<T>(
+  value: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  process.env.HEADROOM_TIMEOUT_MS = value;
+  try {
+    return await run();
+  } finally {
+    delete process.env.HEADROOM_TIMEOUT_MS;
+  }
+}
+
 function bashOutput(text: string, toolName = "bash"): ToolOutput {
   return {
     toolName,
@@ -311,6 +323,18 @@ describe("compressToolResult", () => {
     });
   }
 
+  it("skips file reads: Headroom never compresses them", async () => {
+    const outcome = await compressToolResult(
+      baseUrl,
+      bashOutput(LARGE, "read"),
+      MODEL,
+      undefined,
+    );
+
+    assert.deepEqual(outcome, { kind: "skipped" });
+    assert.equal(requests.length, 0);
+  });
+
   it("skips results that mix text and images", async () => {
     const output: ToolOutput = {
       ...bashOutput(LARGE),
@@ -415,6 +439,93 @@ describe("compressToolResult", () => {
     );
 
     assert.equal(outcome.kind, "failed");
+  });
+
+  it("reports a timeout as a failure that names the proxy and the limit", async () => {
+    reply = () => {}; // never answers
+    const outcome = await withTimeoutEnv("50", () =>
+      compressToolResult(baseUrl, bashOutput(LARGE), MODEL, undefined),
+    );
+
+    assert.equal(outcome.kind, "failed");
+    assert.equal(
+      outcome.kind === "failed" && outcome.error.message,
+      "proxy timed out after 0.05s",
+    );
+  });
+
+  it("reports a timeout under a live caller signal as a failure, not an abort", async () => {
+    reply = () => {};
+    const outcome = await withTimeoutEnv("50", () =>
+      compressToolResult(
+        baseUrl,
+        bashOutput(LARGE),
+        MODEL,
+        new AbortController().signal,
+      ),
+    );
+
+    assert.equal(outcome.kind, "failed");
+  });
+
+  it("reports a timeout while the response body is still arriving", async () => {
+    reply = (_request, _body, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.write('{"messages":'); // headers sent, body never finishes
+    };
+    const outcome = await withTimeoutEnv("100", () =>
+      compressToolResult(baseUrl, bashOutput(LARGE), MODEL, undefined),
+    );
+
+    assert.equal(outcome.kind, "failed");
+    assert.equal(
+      outcome.kind === "failed" && outcome.error.message,
+      "proxy timed out after 0.1s",
+    );
+  });
+
+  for (const value of ["abc", "0", "-5", "1.5", ""]) {
+    it(`ignores HEADROOM_TIMEOUT_MS=${JSON.stringify(value)} and keeps the default`, async () => {
+      reply = compressReply("short", 1000, 10);
+      const outcome = await withTimeoutEnv(value, () =>
+        compressToolResult(baseUrl, bashOutput(LARGE), MODEL, undefined),
+      );
+
+      assert.equal(outcome.kind, "compressed");
+    });
+  }
+
+  for (const value of ["3000000000", "1e20"]) {
+    it(`caps HEADROOM_TIMEOUT_MS=${value} instead of timing out at once`, async () => {
+      reply = compressReply("short", 1000, 10);
+      const outcome = await withTimeoutEnv(value, () =>
+        compressToolResult(baseUrl, bashOutput(LARGE), MODEL, undefined),
+      );
+
+      assert.equal(outcome.kind, "compressed");
+    });
+  }
+
+  it("accepts the smallest timeout, 1 ms", async () => {
+    reply = () => {};
+    const outcome = await withTimeoutEnv("1", () =>
+      compressToolResult(baseUrl, bashOutput(LARGE), MODEL, undefined),
+    );
+
+    assert.equal(
+      outcome.kind === "failed" && outcome.error.message,
+      "proxy timed out after 0.001s",
+    );
+  });
+
+  it("times out a retrieve the same way", async () => {
+    reply = () => {};
+    await withTimeoutEnv("50", async () => {
+      await assert.rejects(
+        retrieveOriginal(baseUrl, "abcdef12", undefined),
+        /proxy timed out after 0\.05s/,
+      );
+    });
   });
 
   it("reports aborted when the user cancels the request", async () => {

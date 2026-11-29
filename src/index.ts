@@ -54,6 +54,7 @@ export default function headroom(pi: ExtensionAPI): void {
     for (const toolCallId of plan.frozen) {
       record(pi, state, { toolCallId, kind: "passthrough" });
     }
+    if (plan.frozen.length > 0) showStatus(state, ctx);
     for (const output of plan.pending) await decide(pi, state, output, ctx);
     const messages = applyDecisions(event.messages, state.decisions);
     return messages ? { messages } : undefined;
@@ -112,7 +113,10 @@ async function decide(
   const decision = decisionFor(output.toolCallId, outcome);
   if (decision) record(pi, state, decision);
   if (outcome.kind === "failed") state.offline = outcome.error.message;
-  if (outcome.kind === "compressed") state.offline = undefined;
+  // Any answer proves the proxy is up, even one that saved nothing.
+  if (outcome.kind === "compressed" || outcome.kind === "unchanged") {
+    state.offline = undefined;
+  }
   showStatus(state, ctx);
 }
 

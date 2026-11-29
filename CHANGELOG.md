@@ -4,6 +4,14 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+### Changed
+
+- The compress and retrieve timeout rises from 5 s to 30 s and can be set with `HEADROOM_TIMEOUT_MS`; the first request after the proxy starts is slow. The health check keeps 5 s.
+- A timeout shows as `headroom offline: proxy timed out after 30s` instead of `The operation was aborted due to timeout`.
+- The `headroom offline` status clears the next time a compress request gets an answer, including one that saved nothing; it used to clear only on a compression.
+- Pi's `read` results are no longer sent to the proxy: Headroom never compresses file reads, so each call only added a round trip.
+- The footer shows how many results were compressed out of all sent: `headroom ready · 0/179 compressed`, `headroom -47.5k tok (89%) · 2/9 compressed`.
+
 ## [0.2.1]
 
 ### Changed

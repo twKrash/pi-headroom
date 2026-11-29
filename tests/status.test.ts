@@ -23,21 +23,31 @@ describe("status", () => {
     assert.equal(status(), "headroom ready");
   });
 
-  it("shows one compressed result with its saving", () => {
+  it("shows how many results were sent when none was compressed", () => {
     assert.equal(
-      status(compressed(800, 200)),
-      "headroom -200 tok (25%) · 1 result",
+      status(
+        { toolCallId: "call_a", kind: "passthrough" },
+        { toolCallId: "call_b", kind: "passthrough" },
+      ),
+      "headroom ready · 0/2 compressed",
     );
   });
 
-  it("totals compressed results and ignores passthrough ones", () => {
+  it("shows one compressed result with its saving", () => {
+    assert.equal(
+      status(compressed(800, 200)),
+      "headroom -200 tok (25%) · 1/1 compressed",
+    );
+  });
+
+  it("totals compressed results and counts passthrough ones as sent", () => {
     assert.equal(
       status(
         compressed(39_547, 39_306),
         { toolCallId: "call_p", kind: "passthrough" },
         compressed(13_880, 8_148),
       ),
-      "headroom -47.5k tok (89%) · 2 results",
+      "headroom -47.5k tok (89%) · 2/3 compressed",
     );
   });
 
@@ -54,7 +64,7 @@ describe("status", () => {
   it("uses millions for large totals", () => {
     assert.equal(
       status(compressed(2_000_000, 1_500_000)),
-      "headroom -1.5M tok (75%) · 1 result",
+      "headroom -1.5M tok (75%) · 1/1 compressed",
     );
   });
 
