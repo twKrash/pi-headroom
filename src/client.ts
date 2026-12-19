@@ -152,7 +152,7 @@ async function readJson(response: Response): Promise<unknown> {
 }
 
 // HEADROOM_TIMEOUT_MS overrides the default: a positive integer, capped at MAX_TIMEOUT_MS; anything else is ignored.
-function requestTimeoutMs(): number {
+export function requestTimeoutMs(): number {
   const configured = Number(process.env.HEADROOM_TIMEOUT_MS);
   return Number.isInteger(configured) && configured > 0
     ? Math.min(configured, MAX_TIMEOUT_MS)

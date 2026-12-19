@@ -115,8 +115,19 @@ Children share the same proxy, so `headroom_retrieve` works inside them too.
 | `headroom compressing…` | A tool result is on its way through the proxy. |
 | `headroom -47.5k tok (89%) · 2/9 compressed` | Tokens saved this session, the share of the compressed results, and how many of the 9 results were compressed. |
 | `headroom offline: <reason>` | Headroom is not installed, its proxy is not running, or the proxy returned an error or timed out. The status clears the next time a compress request gets an answer. |
+| `headroom off · 2/9 compressed` | Compression was turned off with `/headroom off`. Stored results are still replayed. |
 
 Every request carries `x-client: pi`, so the Headroom dashboard at <http://127.0.0.1:8787/dashboard> lists Pi's savings under its own **Pi** agent, next to Claude Code or any other client using the same proxy.
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `/headroom` or `/headroom status` | Checks the proxy and shows its URL and state, whether compression is on, how many results were compressed and the tokens saved, and the request timeout. |
+| `/headroom off` | Stops compressing new tool results until `/headroom on` or the end of the Pi process. |
+| `/headroom on` | Compresses new tool results again and checks the proxy. |
+
+Turning compression off never changes what was already sent. Stored results are still replayed byte for byte, and a result sent while compression was off stays unchanged after `/headroom on`, because the provider may have it cached.
 
 ## Configuration
 

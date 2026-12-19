@@ -4,6 +4,11 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+### Added
+
+- `/headroom [on|off|status]`. `off` stops compressing new tool results for the rest of the Pi process; stored results are still replayed and results sent while off stay unchanged, so the prompt cache holds. `on` resumes and checks the proxy. `status`, the default, checks the proxy and shows its URL and state, the on/off state, the compressed count and tokens saved, and the timeout.
+- The footer shows `headroom off` while compression is off.
+
 ## [0.2.2]
 
 ### Fixed

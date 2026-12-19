@@ -17,6 +17,12 @@ interface RegisteredTool {
   ): Promise<unknown>;
 }
 
+interface RegisteredCommand {
+  readonly description: string;
+  getArgumentCompletions(prefix: string): { value: string }[] | null;
+  handler(args: string, ctx: unknown): Promise<void>;
+}
+
 const LARGE = "x".repeat(5000);
 const HASH = "abcdef12";
 
@@ -98,10 +104,13 @@ function loadExtension(
 ) {
   const handlers = new Map<string, Handler>();
   const tools: RegisteredTool[] = [];
+  const commands = new Map<string, RegisteredCommand>();
   const branch: unknown[] = [...(options.branch ?? [])];
   const fakePi = {
     on: (event: string, handler: Handler) => handlers.set(event, handler),
     registerTool: (tool: RegisteredTool) => tools.push(tool),
+    registerCommand: (name: string, command: RegisteredCommand) =>
+      commands.set(name, command),
     appendEntry: (customType: string, data: unknown) =>
       branch.push({ type: "custom", customType, data }),
   };
@@ -109,6 +118,7 @@ function loadExtension(
   headroom(fakePi as unknown as ExtensionAPI);
   const statuses: string[] = [];
   const notices: string[] = [];
+  const noticeKinds: (string | undefined)[] = [];
   const ctx = {
     model:
       options.model === null
@@ -117,7 +127,10 @@ function loadExtension(
     signal: undefined,
     ui: {
       setStatus: (_key: string, text: string) => statuses.push(text),
-      notify: (message: string) => notices.push(message),
+      notify: (message: string, kind?: string) => {
+        notices.push(message);
+        noticeKinds.push(kind);
+      },
     },
     sessionManager: { getBranch: () => branch },
   };
@@ -143,11 +156,19 @@ function loadExtension(
     if (!tool) throw new Error("headroom_retrieve not registered");
     return tool;
   };
+  const command = (args: string) => {
+    const registered = commands.get("headroom");
+    if (!registered) throw new Error("/headroom not registered");
+    return registered.handler(args, ctx);
+  };
   return {
     emit,
     context,
+    command,
+    commands,
     statuses,
     notices,
+    noticeKinds,
     branch,
     stored,
     ctx,
@@ -446,5 +467,131 @@ describe("headroom_retrieve", () => {
       loadExtension().retrieveTool().description,
       /Retrieve more: hash=<hash>/,
     );
+  });
+});
+
+describe("/headroom", () => {
+  it("registers the command with argument completions", () => {
+    const pi = loadExtension();
+    const registered = pi.commands.get("headroom");
+
+    assert.match(registered?.description ?? "", /on\|off\|status/);
+    assert.deepEqual(
+      registered?.getArgumentCompletions("of")?.map((item) => item.value),
+      ["off"],
+    );
+  });
+
+  it("off stops compressing new results without calling the proxy", async () => {
+    const pi = loadExtension();
+
+    await pi.command("off");
+    const result = await pi.context([
+      user,
+      assistantCalling("call_1"),
+      toolResult("call_1"),
+    ]);
+
+    assert.equal(result, undefined);
+    assert.equal(compressCalls, 0);
+    assert.deepEqual(pi.stored(), []);
+    assert.equal(pi.statuses.at(-1), "headroom off");
+    assert.match(pi.notices.at(-1) ?? "", /still replayed/);
+  });
+
+  it("off keeps replaying stored results byte for byte", async () => {
+    const pi = loadExtension();
+    const messages = [user, assistantCalling("call_1"), toolResult("call_1")];
+    const first = await pi.context(messages);
+
+    await pi.command("off");
+    const second = await pi.context([...messages, answer]);
+
+    assert.deepEqual(second, {
+      messages: [...(first as { messages: unknown[] }).messages, answer],
+    });
+    assert.equal(compressCalls, 1);
+    assert.equal(pi.statuses.at(-1), "headroom off · 1/1 compressed");
+  });
+
+  it("a result sent while off stays unchanged after on", async () => {
+    const pi = loadExtension();
+    const messages = [user, assistantCalling("call_1"), toolResult("call_1")];
+
+    await pi.command("off");
+    await pi.context(messages);
+    await pi.command("on");
+    const result = await pi.context([...messages, answer]);
+
+    assert.equal(result, undefined);
+    assert.equal(compressCalls, 0);
+    assert.deepEqual(pi.stored(), [
+      { toolCallId: "call_1", kind: "passthrough" },
+    ]);
+  });
+
+  it("on compresses new results again and confirms the proxy is up", async () => {
+    const pi = loadExtension();
+
+    await pi.command("off");
+    await pi.command("on");
+    await pi.context([user, assistantCalling("call_1"), toolResult("call_1")]);
+
+    assert.equal(compressCalls, 1);
+    assert.equal(pi.notices.at(-1), "Headroom compression on.");
+    assert.equal(pi.noticeKinds.at(-1), "info");
+  });
+
+  it("on warns when the proxy is offline", async () => {
+    healthy = false;
+    const pi = loadExtension();
+
+    await pi.command("on");
+
+    assert.match(pi.notices.at(-1) ?? "", /on, but the proxy is offline/);
+    assert.equal(pi.noticeKinds.at(-1), "warning");
+    assert.match(pi.statuses.at(-1) ?? "", /^headroom offline: /);
+  });
+
+  it("status reports the proxy, totals and timeout", async () => {
+    const pi = loadExtension();
+    await pi.context([user, assistantCalling("call_1"), toolResult("call_1")]);
+
+    await pi.command("");
+
+    const report = pi.notices.at(-1) ?? "";
+    assert.match(report, /Compression: on/);
+    assert.match(
+      report,
+      new RegExp(`${process.env.HEADROOM_URL} \\(online\\)`),
+    );
+    assert.match(report, /1\/1 compressed, 990 tokens saved \(99%\)/);
+    assert.match(report, /Timeout: {5}30s/);
+  });
+
+  it("status refreshes a stale offline state", async () => {
+    healthy = false;
+    const pi = loadExtension();
+    await pi.emit("session_start", {});
+    healthy = true;
+
+    await pi.command("status");
+
+    assert.match(pi.notices.at(-1) ?? "", /\(online\)/);
+    assert.equal(pi.statuses.at(-1), "headroom ready");
+  });
+
+  it("warns about an unknown argument and changes nothing", async () => {
+    const pi = loadExtension();
+
+    await pi.command("pause");
+    await pi.context([user, assistantCalling("call_1"), toolResult("call_1")]);
+
+    assert.equal(
+      pi.notices[0],
+      'Unknown /headroom argument "pause". Usage: /headroom [on|off|status]',
+    );
+    assert.equal(pi.noticeKinds[0], "warning");
+    assert.equal(compressCalls, 1);
   });
 });

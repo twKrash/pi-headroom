@@ -7,7 +7,13 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { retrieveOriginal } from "./client.ts";
+import { requestTimeoutMs, retrieveOriginal } from "./client.ts";
+import {
+  COMMAND_NAME,
+  commandCompletions,
+  parseCommand,
+  USAGE,
+} from "./command.ts";
 import { applyDecisions, isCacheCold, planContext } from "./context.ts";
 import {
   DECISION_ENTRY_TYPE,
@@ -22,7 +28,7 @@ import {
   type ToolOutput,
 } from "./handler.ts";
 import { checkProxy, proxyError, setupNotice } from "./setup.ts";
-import { formatStatus, totalsOf } from "./status.ts";
+import { formatReport, formatStatus, totalsOf } from "./status.ts";
 
 const BASE_URL = process.env.HEADROOM_URL ?? "http://127.0.0.1:8787";
 const STATUS_KEY = "headroom";
@@ -33,6 +39,8 @@ interface State {
   offline: string | undefined;
   /** One setup notice per Pi process; /new and /resume start sessions without restarting it. */
   noticeShown: boolean;
+  /** False after `/headroom off`, for the rest of the Pi process or until `/headroom on`. */
+  enabled: boolean;
 }
 
 // Pi's extension loader requires a default-exported factory.
@@ -41,6 +49,7 @@ export default function headroom(pi: ExtensionAPI): void {
     decisions: new Map(),
     offline: undefined,
     noticeShown: false,
+    enabled: true,
   };
   pi.on("session_start", (_event, ctx) => startSession(state, ctx));
   // context_with_system sends the returned list as is; the plain `context` hook would
@@ -55,9 +64,21 @@ export default function headroom(pi: ExtensionAPI): void {
       record(pi, state, { toolCallId, kind: "passthrough" });
     }
     if (plan.frozen.length > 0) showStatus(state, ctx);
-    for (const output of plan.pending) await decide(pi, state, output, ctx);
+    // Off only stops new compressions. Frozen results are still recorded and stored
+    // decisions still replayed, so turning compression off or back on never changes
+    // bytes the provider may have cached. A result sent while off is frozen on the
+    // next request and stays unchanged after `/headroom on`.
+    if (state.enabled) {
+      for (const output of plan.pending) await decide(pi, state, output, ctx);
+    }
     const messages = applyDecisions(event.messages, state.decisions);
     return messages ? { messages } : undefined;
+  });
+  pi.registerCommand(COMMAND_NAME, {
+    description:
+      "Turn Headroom compression on or off, or show its status: /headroom [on|off|status]",
+    getArgumentCompletions: commandCompletions,
+    handler: (args, ctx) => runCommand(state, args, ctx),
   });
   pi.registerTool({
     name: RETRIEVE_TOOL_NAME,
@@ -131,8 +152,74 @@ function record(pi: ExtensionAPI, state: State, decision: Decision): void {
 function showStatus(state: State, ctx: ExtensionContext): void {
   ctx.ui.setStatus(
     STATUS_KEY,
-    formatStatus(totalsOf(state.decisions.values()), state.offline),
+    formatStatus(
+      totalsOf(state.decisions.values()),
+      state.offline,
+      state.enabled,
+    ),
   );
+}
+
+async function runCommand(
+  state: State,
+  args: string,
+  ctx: ExtensionContext,
+): Promise<void> {
+  const command = parseCommand(args);
+  switch (command.kind) {
+    case "invalid":
+      ctx.ui.notify(
+        `Unknown /${COMMAND_NAME} argument "${command.argument}". ${USAGE}`,
+        "warning",
+      );
+      return;
+    case "off":
+      state.enabled = false;
+      showStatus(state, ctx);
+      ctx.ui.notify(
+        "Headroom compression off. Results already compressed are still replayed, so the prompt cache stays intact.",
+        "info",
+      );
+      return;
+    case "on":
+      state.enabled = true;
+      await refreshProxy(state, ctx);
+      ctx.ui.notify(
+        state.offline === undefined
+          ? "Headroom compression on."
+          : `Headroom compression on, but the proxy is offline: ${state.offline}`,
+        state.offline === undefined ? "info" : "warning",
+      );
+      return;
+    case "status":
+      await refreshProxy(state, ctx);
+      ctx.ui.notify(
+        formatReport({
+          baseUrl: BASE_URL,
+          proxyError: state.offline,
+          enabled: state.enabled,
+          totals: totalsOf(state.decisions.values()),
+          timeoutMs: requestTimeoutMs(),
+        }),
+        "info",
+      );
+      return;
+    default: {
+      const unreachable: never = command;
+      throw new Error(`unhandled command ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
+/** Asks the proxy again so the footer and `/headroom status` never show a stale state. */
+async function refreshProxy(
+  state: State,
+  ctx: ExtensionContext,
+): Promise<void> {
+  state.offline = proxyError(
+    await checkProxy(BASE_URL, process.env.PATH, ctx.signal),
+  );
+  showStatus(state, ctx);
 }
 
 async function retrieve(

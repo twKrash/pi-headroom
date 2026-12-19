@@ -27,19 +27,51 @@ export function totalsOf(decisions: Iterable<Decision>): Totals {
   return { results, passthrough, tokensBefore, tokensSaved };
 }
 
-/** `proxyError` is set while the proxy is unusable; the status then shows why. */
+/**
+ * `proxyError` is set while the proxy is unusable; the status then shows why.
+ * `enabled` is false after `/headroom off`; the proxy is not asked then, so its
+ * state does not matter and only the count of results is shown.
+ */
 export function formatStatus(
   totals: Totals,
   proxyError: string | undefined,
+  enabled: boolean,
 ): string {
-  if (proxyError !== undefined) return `headroom offline: ${proxyError}`;
   const seen = totals.results + totals.passthrough;
   const compressed = `${totals.results}/${seen} compressed`;
+  if (!enabled)
+    return seen === 0 ? "headroom off" : `headroom off · ${compressed}`;
+  if (proxyError !== undefined) return `headroom offline: ${proxyError}`;
   if (totals.results === 0) {
     return seen === 0 ? "headroom ready" : `headroom ready · ${compressed}`;
   }
   const percent = Math.round((totals.tokensSaved / totals.tokensBefore) * 100);
   return `headroom -${formatTokens(totals.tokensSaved)} tok (${percent}%) · ${compressed}`;
+}
+
+export interface Report {
+  readonly baseUrl: string;
+  readonly proxyError: string | undefined;
+  readonly enabled: boolean;
+  readonly totals: Totals;
+  readonly timeoutMs: number;
+}
+
+/** The `/headroom status` text: everything the footer has no room for. */
+export function formatReport(report: Report): string {
+  const { totals } = report;
+  const seen = totals.results + totals.passthrough;
+  const saved =
+    totals.results === 0
+      ? "nothing saved"
+      : `${formatTokens(totals.tokensSaved)} tokens saved (${Math.round((totals.tokensSaved / totals.tokensBefore) * 100)}%)`;
+  return [
+    "Headroom",
+    `  Compression: ${report.enabled ? "on" : "off (stored results are still replayed; /headroom on resumes)"}`,
+    `  Proxy:       ${report.baseUrl} (${report.proxyError === undefined ? "online" : `offline: ${report.proxyError}`})`,
+    `  Results:     ${totals.results}/${seen} compressed, ${saved}`,
+    `  Timeout:     ${report.timeoutMs / 1000}s`,
+  ].join("\n");
 }
 
 function formatTokens(tokens: number): string {
