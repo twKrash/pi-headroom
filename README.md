@@ -118,12 +118,26 @@ Children share the same proxy, so `headroom_retrieve` works inside them too.
 
 Every request carries `x-client: pi`, so the Headroom dashboard at <http://127.0.0.1:8787/dashboard> lists Pi's savings under its own **Pi** agent, next to Claude Code or any other client using the same proxy.
 
+Every request also carries `x-headroom-stack`, named after the Pi provider of the current model, so Headroom's per-stack request counts split by provider. Headroom ranks `x-client` above the stack, so to see one dashboard row per provider instead of one **Pi** row, set `HEADROOM_ATTRIBUTION=provider`:
+
+| Pi provider/model | `x-headroom-stack` | Row with `HEADROOM_ATTRIBUTION=provider` |
+|---|---|---|
+| `zai/glm-5.4` | `zai` | Zai |
+| `anthropic/claude-opus-5-5` | `anthropic` | Claude |
+| `cursor/default` | `cursor` | Cursor |
+| `cursor/claude-opus-5-5` | `cursor-claude` | Cursor Claude |
+| _(no provider)_ | `pi` | Pi |
+
+A router provider serves models from other vendors, so its stack also names the model family (`claude`, `gemini` or `codex`) when the model id contains one. `cursor` is a router by default; add others with `HEADROOM_ROUTER_PROVIDERS=smart-router,openrouter`. Stacks are lowercased and keep only `a-z`, `0-9`, `.`, `_` and `-`, up to 64 characters.
+
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `HEADROOM_URL` | `http://127.0.0.1:8787` | Headroom proxy base URL. |
 | `HEADROOM_TIMEOUT_MS` | `30000` | How long a compress or retrieve request may take. The first request after the proxy starts loads its models and is the slowest. |
+| `HEADROOM_ATTRIBUTION` | `pi` | `provider` drops `x-client: pi`, so the dashboard shows one row per Pi provider. Any other value keeps the single **Pi** row. |
+| `HEADROOM_ROUTER_PROVIDERS` | _(none)_ | Comma-separated providers, added to `cursor`, whose stack also names the model family. |
 
 ## Limits
 

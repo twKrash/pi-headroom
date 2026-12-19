@@ -107,7 +107,7 @@ async function decide(
   const outcome = await compressToolResult(
     BASE_URL,
     output,
-    ctx.model?.id,
+    ctx.model,
     ctx.signal,
   );
   const decision = decisionFor(output.toolCallId, outcome);

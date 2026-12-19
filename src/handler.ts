@@ -1,6 +1,7 @@
 // Decides whether one new tool result goes through Headroom, and what replaces it.
 
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type { ModelRef } from "./attribution.ts";
 import { compressToolOutput } from "./client.ts";
 
 export const RETRIEVE_TOOL_NAME = "headroom_retrieve";
@@ -48,7 +49,7 @@ const SKIPPED: Outcome = { kind: "skipped" };
 export async function compressToolResult(
   baseUrl: string,
   output: ToolOutput,
-  model: string | undefined,
+  model: ModelRef | undefined,
   signal: AbortSignal | undefined,
 ): Promise<Outcome> {
   const text = compressibleText(output);

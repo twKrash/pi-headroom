@@ -1,9 +1,10 @@
 // HTTP client for the local Headroom proxy: /v1/compress and /v1/retrieve.
 
+import { attributionHeaders, type ModelRef } from "./attribution.ts";
 import { isRecord } from "./guards.ts";
 
 export interface CompressRequest {
-  readonly model: string;
+  readonly model: ModelRef;
   readonly toolName: string;
   readonly toolCallId: string;
   readonly input: Readonly<Record<string, unknown>>;
@@ -32,7 +33,7 @@ export async function compressToolOutput(
   signal: AbortSignal | undefined,
 ): Promise<Compressed> {
   const body = {
-    model: request.model,
+    model: request.model.id,
     // "ccr" keeps dropped content retrievable through headroom_retrieve.
     config: { mode: "ccr" },
     messages: [
@@ -57,8 +58,10 @@ export async function compressToolOutput(
     `${baseUrl}/v1/compress`,
     {
       method: "POST",
-      // x-client attributes these requests to "Pi" on the Headroom dashboard.
-      headers: { "content-type": "application/json", "x-client": "pi" },
+      headers: {
+        "content-type": "application/json",
+        ...attributionHeaders(request.model, process.env),
+      },
       body: JSON.stringify(body),
     },
     requestTimeoutMs(),

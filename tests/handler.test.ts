@@ -20,11 +20,16 @@ type Reply = (
   response: ServerResponse,
 ) => void;
 
-const MODEL = "claude-opus-5-5";
+const MODEL = { id: "claude-opus-5-5", provider: "anthropic" };
 const LARGE = "x".repeat(MIN_CHARS);
 
 let reply: Reply;
-let requests: { url: string; body: string; client: string | undefined }[];
+let requests: {
+  url: string;
+  body: string;
+  client: string | undefined;
+  stack: string | undefined;
+}[];
 let baseUrl: string;
 const server = createServer((request, response) => {
   let body = "";
@@ -33,10 +38,12 @@ const server = createServer((request, response) => {
   });
   request.on("end", () => {
     const client = request.headers["x-client"];
+    const stack = request.headers["x-headroom-stack"];
     requests.push({
       url: request.url ?? "",
       body,
       client: typeof client === "string" ? client : undefined,
+      stack: typeof stack === "string" ? stack : undefined,
     });
     reply(request, body, response);
   });
@@ -113,8 +120,9 @@ describe("compressToolResult", () => {
     const sent = JSON.parse(requests[0]?.body ?? "{}");
     assert.equal(requests[0]?.url, "/v1/compress");
     assert.equal(requests[0]?.client, "pi");
+    assert.equal(requests[0]?.stack, "anthropic");
     assert.deepEqual(sent.config, { mode: "ccr" });
-    assert.equal(sent.model, MODEL);
+    assert.equal(sent.model, MODEL.id);
     assert.equal(sent.messages[0].tool_calls[0].function.name, "bash");
     assert.deepEqual(sent.messages[1], {
       role: "tool",
@@ -540,6 +548,68 @@ describe("compressToolResult", () => {
     controller.abort();
 
     assert.deepEqual(await pending, { kind: "aborted" });
+  });
+});
+
+describe("dashboard attribution", () => {
+  async function withEnv<T>(
+    values: Record<string, string>,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    Object.assign(process.env, values);
+    try {
+      return await run();
+    } finally {
+      for (const key of Object.keys(values)) delete process.env[key];
+    }
+  }
+
+  it("tags the provider's stack and keeps the Pi client by default", async () => {
+    await compressToolResult(
+      baseUrl,
+      bashOutput(LARGE),
+      { id: "glm-5.4", provider: "zai" },
+      undefined,
+    );
+
+    assert.equal(requests[0]?.stack, "zai");
+    assert.equal(requests[0]?.client, "pi");
+  });
+
+  it("drops x-client with HEADROOM_ATTRIBUTION=provider", async () => {
+    await withEnv({ HEADROOM_ATTRIBUTION: "provider" }, () =>
+      compressToolResult(
+        baseUrl,
+        bashOutput(LARGE),
+        { id: "glm-5.4", provider: "zai" },
+        undefined,
+      ),
+    );
+
+    assert.equal(requests[0]?.stack, "zai");
+    assert.equal(requests[0]?.client, undefined);
+  });
+
+  it("names the model family for a router provider", async () => {
+    await compressToolResult(
+      baseUrl,
+      bashOutput(LARGE),
+      { id: "claude-opus-5-5", provider: "cursor" },
+      undefined,
+    );
+
+    assert.equal(requests[0]?.stack, "cursor-claude");
+  });
+
+  it("falls back to the pi stack when the model has no provider", async () => {
+    await compressToolResult(
+      baseUrl,
+      bashOutput(LARGE),
+      { id: "local-model" },
+      undefined,
+    );
+
+    assert.equal(requests[0]?.stack, "pi");
   });
 });
 

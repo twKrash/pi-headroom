@@ -24,8 +24,10 @@ let healthy: boolean;
 let compressStatus: number;
 let compressTokensAfter: number;
 let compressCalls: number;
+let compressStack: string | undefined;
 let retrieveStatus: number;
 const server = createServer((request, response: ServerResponse) => {
+  const stack = request.headers["x-headroom-stack"];
   request.resume();
   request.on("end", () => {
     const send = (status: number, payload: unknown) => {
@@ -35,6 +37,7 @@ const server = createServer((request, response: ServerResponse) => {
     if (request.url === "/health") return send(healthy ? 200 : 503, {});
     if (request.url === "/v1/compress") {
       compressCalls += 1;
+      compressStack = typeof stack === "string" ? stack : undefined;
       return send(compressStatus, {
         messages: [{ role: "tool", content: "short" }],
         tokens_before: 1000,
@@ -63,6 +66,7 @@ beforeEach(() => {
   compressStatus = 200;
   compressTokensAfter = 10;
   compressCalls = 0;
+  compressStack = undefined;
   retrieveStatus = 200;
 });
 
@@ -94,7 +98,10 @@ function compressedResult(toolCallId: string) {
 }
 
 function loadExtension(
-  options: { model?: { id: string } | null; branch?: unknown[] } = {},
+  options: {
+    model?: { id: string; provider?: string } | null;
+    branch?: unknown[];
+  } = {},
 ) {
   const handlers = new Map<string, Handler>();
   const tools: RegisteredTool[] = [];
@@ -313,6 +320,14 @@ describe("context_with_system", () => {
     await pi.context([assistantCalling("call_2"), toolResult("call_2")]);
 
     assert.equal(pi.statuses.at(-1), "headroom ready · 0/2 compressed");
+  });
+
+  it("tags the compress request with the selected model's provider", async () => {
+    const pi = loadExtension({ model: { id: "glm-5.4", provider: "zai" } });
+
+    await pi.context([user, assistantCalling("call_1"), toolResult("call_1")]);
+
+    assert.equal(compressStack, "zai");
   });
 
   it("records nothing without a selected model", async () => {

@@ -4,6 +4,11 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+### Added
+
+- Every compress request carries `x-headroom-stack`, named after the current model's Pi provider, so Headroom's per-stack counts split by provider. Router providers (`cursor` by default, more with `HEADROOM_ROUTER_PROVIDERS`) also name the model family, such as `cursor-claude`.
+- `HEADROOM_ATTRIBUTION=provider` drops `x-client: pi`, so the Headroom dashboard shows one row per provider. By default the single **Pi** row is unchanged.
+
 ## [0.2.2]
 
 ### Fixed
