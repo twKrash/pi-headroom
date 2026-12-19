@@ -4,6 +4,10 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+### Added
+
+- `HEADROOM_COMPRESS_MODE=lossless` asks Headroom for lossless compression only: smaller savings, and nothing for the model to retrieve. The default stays `ccr`. Headroom's lossy modes without retrieval markers are not offered; an unknown value falls back to `ccr` with a warning once per Pi process.
+
 ## [0.2.2]
 
 ### Fixed

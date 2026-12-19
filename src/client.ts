@@ -1,6 +1,7 @@
 // HTTP client for the local Headroom proxy: /v1/compress and /v1/retrieve.
 
 import { isRecord } from "./guards.ts";
+import { resolveCompressMode } from "./mode.ts";
 
 export interface CompressRequest {
   readonly model: string;
@@ -33,8 +34,7 @@ export async function compressToolOutput(
 ): Promise<Compressed> {
   const body = {
     model: request.model,
-    // "ccr" keeps dropped content retrievable through headroom_retrieve.
-    config: { mode: "ccr" },
+    config: { mode: resolveCompressMode(process.env).mode },
     messages: [
       {
         role: "assistant",

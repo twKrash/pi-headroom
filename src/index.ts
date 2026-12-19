@@ -21,6 +21,7 @@ import {
   RETRIEVE_TOOL_NAME,
   type ToolOutput,
 } from "./handler.ts";
+import { COMPRESS_MODE_ENV, resolveCompressMode } from "./mode.ts";
 import { checkProxy, proxyError, setupNotice } from "./setup.ts";
 import { formatStatus, totalsOf } from "./status.ts";
 
@@ -33,6 +34,8 @@ interface State {
   offline: string | undefined;
   /** One setup notice per Pi process; /new and /resume start sessions without restarting it. */
   noticeShown: boolean;
+  /** One warning per Pi process about an unknown HEADROOM_COMPRESS_MODE. */
+  modeWarned: boolean;
 }
 
 // Pi's extension loader requires a default-exported factory.
@@ -41,6 +44,7 @@ export default function headroom(pi: ExtensionAPI): void {
     decisions: new Map(),
     offline: undefined,
     noticeShown: false,
+    modeWarned: false,
   };
   pi.on("session_start", (_event, ctx) => startSession(state, ctx));
   // context_with_system sends the returned list as is; the plain `context` hook would
@@ -89,6 +93,14 @@ async function startSession(
   if (branch.invalid > 0) {
     ctx.ui.notify(
       `Headroom: ${branch.invalid} stored decision(s) are invalid; those tool results are sent unchanged.`,
+      "warning",
+    );
+  }
+  const { mode, invalid } = resolveCompressMode(process.env);
+  if (invalid !== undefined && !state.modeWarned) {
+    state.modeWarned = true;
+    ctx.ui.notify(
+      `Headroom: unknown ${COMPRESS_MODE_ENV} "${invalid}"; using "${mode}". Use "ccr" or "lossless".`,
       "warning",
     );
   }

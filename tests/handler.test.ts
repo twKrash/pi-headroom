@@ -543,6 +543,40 @@ describe("compressToolResult", () => {
   });
 });
 
+describe("compression mode", () => {
+  async function withModeEnv<T>(
+    value: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
+    process.env.HEADROOM_COMPRESS_MODE = value;
+    try {
+      return await run();
+    } finally {
+      delete process.env.HEADROOM_COMPRESS_MODE;
+    }
+  }
+
+  it("asks for lossless with HEADROOM_COMPRESS_MODE=lossless", async () => {
+    await withModeEnv("lossless", () =>
+      compressToolResult(baseUrl, bashOutput(LARGE), MODEL, undefined),
+    );
+
+    assert.deepEqual(JSON.parse(requests[0]?.body ?? "{}").config, {
+      mode: "lossless",
+    });
+  });
+
+  it("falls back to ccr for an unknown mode", async () => {
+    await withModeEnv("lossy_inline", () =>
+      compressToolResult(baseUrl, bashOutput(LARGE), MODEL, undefined),
+    );
+
+    assert.deepEqual(JSON.parse(requests[0]?.body ?? "{}").config, {
+      mode: "ccr",
+    });
+  });
+});
+
 describe("isProxyHealthy", () => {
   it("is true when /health answers 200", async () => {
     reply = (_request, _body, response) =>

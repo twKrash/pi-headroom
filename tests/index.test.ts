@@ -216,6 +216,35 @@ describe("session start", () => {
     assert.equal(compressCalls, 0);
   });
 
+  it("warns once per process about an unknown HEADROOM_COMPRESS_MODE", async () => {
+    process.env.HEADROOM_COMPRESS_MODE = "aggressive";
+    try {
+      const pi = loadExtension();
+
+      await pi.emit("session_start", {});
+      await pi.emit("session_start", {});
+
+      assert.deepEqual(pi.notices, [
+        'Headroom: unknown HEADROOM_COMPRESS_MODE "aggressive"; using "ccr". Use "ccr" or "lossless".',
+      ]);
+    } finally {
+      delete process.env.HEADROOM_COMPRESS_MODE;
+    }
+  });
+
+  it("does not warn about a valid HEADROOM_COMPRESS_MODE", async () => {
+    process.env.HEADROOM_COMPRESS_MODE = "lossless";
+    try {
+      const pi = loadExtension();
+
+      await pi.emit("session_start", {});
+
+      assert.deepEqual(pi.notices, []);
+    } finally {
+      delete process.env.HEADROOM_COMPRESS_MODE;
+    }
+  });
+
   it("warns about stored decisions that fail validation", async () => {
     const pi = loadExtension({
       branch: [

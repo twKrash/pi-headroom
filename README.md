@@ -124,6 +124,7 @@ Every request carries `x-client: pi`, so the Headroom dashboard at <http://127.0
 |---|---|---|
 | `HEADROOM_URL` | `http://127.0.0.1:8787` | Headroom proxy base URL. |
 | `HEADROOM_TIMEOUT_MS` | `30000` | How long a compress or retrieve request may take. The first request after the proxy starts loads its models and is the slowest. |
+| `HEADROOM_COMPRESS_MODE` | `ccr` | `ccr` may drop content and leaves a `Retrieve more` marker for `headroom_retrieve`. `lossless` only applies changes that lose nothing, such as rewriting a JSON array as a table: it saves less, and the model never has to retrieve. Other values fall back to `ccr` with a warning. |
 
 ## Limits
 
